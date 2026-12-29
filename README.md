@@ -10,13 +10,14 @@ Open the file on your phone. Android will ask you to allow installs from your br
 
 ## What it does
 
-- **Speak:** type something and tap *Say it*. Pick from at least 12 voices, half female and half male, and adjust speed and pitch. Switch languages and it can translate your words first.
+- **Speak:** type something and tap *Say it*. Pick from at least 12 voices, half female and half male, and adjust speed and pitch. Misspelled words are underlined, with fixes to tap. Switch languages and it can translate your words first.
 - **Translate:** tap *Auto-detect* and let someone talk. The app works out the language and shows the translation as they speak, then reads it aloud. Several people can talk: each voice gets its own "Person" label and color, and *Join in* gives you a turn, plays it in their language, then goes back to listening.
 - **Languages:** English is built in. Spanish, Chinese, Tagalog, Vietnamese, Arabic, French, Korean, Russian, Portuguese, Haitian Creole and Hindi are offered first, with 47 more to download.
 
 ## Good to know
 
 - **Voices** come from your phone's text-to-speech. Android doesn't say whether a voice is male or female, so the app measures its pitch. If your phone has too few, it fills the list by changing the pitch of the ones it has, marked "tuned". Not every language has a voice on every phone.
+- **Spelling** uses your phone's own spell checker, so it covers the languages that one does.
 - **Downloads:** each language is about 30 MB. Auto-detect is a one-time 190 MB.
 - **Privacy:** translation and auto-detect run on your phone. If you pick a specific language to listen to instead, your phone's own speech recognition is used, which may send audio to its provider (usually Google).
 - **Groups:** labels are good guesses from the sound of each voice. Very short phrases may go unlabeled, and people talking over each other can't be separated.

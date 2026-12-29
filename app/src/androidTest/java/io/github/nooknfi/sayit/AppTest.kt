@@ -88,6 +88,22 @@ class AppTest {
         }
     }
 
+    @Test fun suggestsSpellingFixes() {
+        onMain { vm.setSpellCheck(true) }
+        device.wait(Until.hasObject(By.clazz("android.widget.EditText")), 15_000)
+        device.findObject(By.clazz("android.widget.EditText")).text = "I will recieve the package tomorow"
+        until(30, "spelling is checked") { state.typos.size == 2 || state.noSpellCheckFor != null }
+        Log.i("SayItTest", "typos ${state.typos} unavailable=${state.noSpellCheckFor}")
+        shot("8-spelling")
+        assertEquals("this phone can check English", null, state.noSpellCheckFor)
+        tap("receive")
+        until(10, "first word fixed") { state.text == "I will receive the package tomorow" }
+        until(10, "second word offered") { state.typos.singleOrNull()?.word == "tomorow" }
+        tap("Ignore")
+        until(10, "ignored") { state.typos.isEmpty() }
+        onMain { vm.setText("") }
+    }
+
     @Test fun translatesTypedText() {
         onMain { vm.setSpeakLang(Languages.get("es")); vm.setText("Where is the train station?") }
         tap("Say it")

@@ -9,6 +9,8 @@ import io.github.nooknfi.sayit.core.Lang
 import io.github.nooknfi.sayit.core.Languages
 import io.github.nooknfi.sayit.core.SayVoice
 import io.github.nooknfi.sayit.core.SpeakerTracker
+import io.github.nooknfi.sayit.core.Typo
+import io.github.nooknfi.sayit.core.Typos
 import io.github.nooknfi.sayit.core.VoicePrint
 import io.github.nooknfi.sayit.engine.AutoListener
 import io.github.nooknfi.sayit.engine.DetectorHolder
@@ -18,9 +20,11 @@ import io.github.nooknfi.sayit.engine.Listener
 import io.github.nooknfi.sayit.engine.NoVoiceException
 import io.github.nooknfi.sayit.engine.Speaker
 import io.github.nooknfi.sayit.engine.SpeechPack
+import io.github.nooknfi.sayit.engine.SpellChecker
 import io.github.nooknfi.sayit.engine.TranslationEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -72,6 +76,10 @@ data class UiState(
     val rate: Float = 1f,
     val pitch: Float = 1f,
     val speaking: Boolean = false,
+    val spellCheck: Boolean = true,
+    val typos: List<Typo> = emptyList(),
+    /** The language this phone turned out not to have a spell checker for. */
+    val noSpellCheckFor: Lang? = null,
     // Translate
     val theirLang: Lang = Languages.get("es"),
     val mode: Mode = Mode.OFF,
@@ -88,6 +96,9 @@ data class UiState(
     val offerPack: Boolean = false,
     val message: Message? = null,
 ) {
+    /** The language being typed, which isn't the spoken one when the text gets translated first. */
+    val typingLang get() = if (translateFirst && speakLang != myLang) myLang else speakLang
+
     fun voiceFor(lang: Lang): SayVoice? {
         val list = voices[lang.code].orEmpty()
         return list.firstOrNull { it.id == chosenVoice[lang.code] } ?: list.firstOrNull()
@@ -101,6 +112,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val pack = SpeechPack(app)
     private val detector = DetectorHolder(pack)
     private val people = SpeakerTracker()
+    private val spelling = SpellChecker(app)
+    private val ignoredWords = HashSet<String>()
+    private var spellJob: Job? = null
 
     private var listener: Listener? = null
     private var speakJob: Job? = null
@@ -116,6 +130,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             speakLang = Languages.get(prefs.getString("speak", "en")!!),
             theirLang = Languages.get(prefs.getString("their", "es")!!),
             translateFirst = prefs.getBoolean("translateFirst", true),
+            spellCheck = prefs.getBoolean("spellCheck", true),
             speakAloud = prefs.getBoolean("aloud", true),
             rate = prefs.getFloat("rate", 1f),
             pitch = prefs.getFloat("pitch", 1f),
@@ -141,18 +156,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Speak ----
 
-    fun setText(t: String) = set { it.copy(text = t, spokenTranslation = "") }
+    fun setText(t: String) {
+        set { it.copy(text = t, spokenTranslation = "", typos = Typos.keep(it.typos, it.text, t)) }
+        checkSpelling()
+    }
+
+    fun setSpellCheck(on: Boolean) {
+        prefs.edit().putBoolean("spellCheck", on).apply()
+        set { it.copy(spellCheck = on) }
+        checkSpelling()
+    }
+
+    fun fixTypo(typo: Typo, with: String) = setText(Typos.fix(_state.value.text, typo, with))
+
+    fun ignoreTypo(typo: Typo) {
+        ignoredWords += typo.word.lowercase()
+        set { s -> s.copy(typos = s.typos.filter { it.word.lowercase() !in ignoredWords }) }
+    }
+
+    private fun checkSpelling() {
+        spellJob?.cancel()
+        val s = _state.value
+        if (!s.spellCheck || s.text.isBlank()) {
+            set { it.copy(typos = emptyList(), noSpellCheckFor = null) }
+            return
+        }
+        spellJob = viewModelScope.launch {
+            delay(400)
+            val lang = s.typingLang
+            val found = spelling.check(s.text, lang)
+            if (found == null) {
+                set { it.copy(typos = emptyList(), noSpellCheckFor = lang) }
+                return@launch
+            }
+            val typos = found.filter { it.word.lowercase() !in ignoredWords }
+            set { it.copy(typos = Typos.finished(typos, s.text), noSpellCheckFor = null) }
+            delay(800)
+            set { it.copy(typos = typos) }
+        }
+    }
 
     fun setSpeakLang(l: Lang) {
         stopSpeaking()
         prefs.edit().putString("speak", l.code).apply()
-        set { it.copy(speakLang = l, spokenTranslation = "") }
+        set { it.copy(speakLang = l, spokenTranslation = "", typos = emptyList()) }
+        checkSpelling()
         loadVoices(l)
     }
 
     fun setTranslateFirst(on: Boolean) {
         prefs.edit().putBoolean("translateFirst", on).apply()
-        set { it.copy(translateFirst = on, spokenTranslation = "") }
+        set { it.copy(translateFirst = on, spokenTranslation = "", typos = emptyList()) }
+        checkSpelling()
     }
 
     fun setRate(v: Float) { prefs.edit().putFloat("rate", v).apply(); set { it.copy(rate = v) } }
@@ -225,7 +280,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setMyLang(l: Lang) {
         stopListening()
         prefs.edit().putString("my", l.code).apply()
-        set { it.copy(myLang = l) }
+        set { it.copy(myLang = l, typos = emptyList()) }
+        checkSpelling()
         loadVoices(l)
     }
 
@@ -457,6 +513,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         listener?.stop()
         detector.release()
+        spelling.close()
         speaker.close()
         translator.close()
     }

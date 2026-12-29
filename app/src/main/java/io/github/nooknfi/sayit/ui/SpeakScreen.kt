@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,13 +34,21 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import io.github.nooknfi.sayit.AppViewModel
 import io.github.nooknfi.sayit.R
 import io.github.nooknfi.sayit.UiState
 import io.github.nooknfi.sayit.core.Gender
 import io.github.nooknfi.sayit.core.SayVoice
+import io.github.nooknfi.sayit.core.Typo
 
 @Composable
 fun SpeakScreen(state: UiState, vm: AppViewModel, installVoices: () -> Unit) {
@@ -56,10 +66,13 @@ fun SpeakScreen(state: UiState, vm: AppViewModel, installVoices: () -> Unit) {
                 placeholder = { Text("Type something to say", style = MaterialTheme.typography.headlineSmall) },
                 textStyle = MaterialTheme.typography.headlineSmall,
                 shape = RoundedCornerShape(20.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true),
+                visualTransformation = underline(state.typos),
                 trailingIcon = if (state.text.isEmpty()) null else {
                     { IconButton({ vm.setText("") }) { SmallIcon(R.drawable.ic_close, "Clear text") } }
                 },
             )
+            state.typos.firstOrNull()?.let { Fixes(it, vm) }
             if (translating) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Translate from ${state.myLang.name} first", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -73,6 +86,18 @@ fun SpeakScreen(state: UiState, vm: AppViewModel, installVoices: () -> Unit) {
             Voices(state, vm, installVoices)
             Adjust("Speed", state.rate, 0.5f..2f, vm::setRate)
             Adjust("Pitch", state.pitch, 0.6f..1.6f, vm::setPitch)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Check spelling", style = MaterialTheme.typography.bodyLarge)
+                    state.noSpellCheckFor?.let {
+                        Text(
+                            "This phone has no ${it.name} spell checker turned on. Look for Spell checker in its Settings.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Switch(state.spellCheck, vm::setSpellCheck, Modifier.semantics { contentDescription = "Check spelling" })
+            }
         }
         Button(
             onClick = { focus.clearFocus(); if (state.speaking) vm.stopSpeaking() else vm.sayIt() },
@@ -85,6 +110,38 @@ fun SpeakScreen(state: UiState, vm: AppViewModel, installVoices: () -> Unit) {
             Spacer(Modifier.width(10.dp))
             Text(if (state.speaking) "Stop" else "Say it", style = MaterialTheme.typography.titleLarge)
         }
+    }
+}
+
+/** Underlines misspelled words in red. The text itself is unchanged, so the cursor stays in step. */
+@Composable
+private fun underline(typos: List<Typo>): VisualTransformation {
+    if (typos.isEmpty()) return VisualTransformation.None
+    val style = SpanStyle(color = MaterialTheme.colorScheme.error, textDecoration = TextDecoration.Underline)
+    return VisualTransformation { text ->
+        TransformedText(
+            buildAnnotatedString {
+                append(text)
+                for (t in typos) if (t.end <= text.length) addStyle(style, t.start, t.end)
+            },
+            OffsetMapping.Identity,
+        )
+    }
+}
+
+/** Fixes for the first misspelled word; the next one follows once it's dealt with. */
+@Composable
+private fun Fixes(typo: Typo, vm: AppViewModel) = Column(Modifier.testTag("fixes")) {
+    Text(
+        if (typo.suggestions.isEmpty()) "Check the spelling of “${typo.word}”" else "Replace “${typo.word}” with",
+        style = MaterialTheme.typography.titleSmall,
+    )
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (s in typo.suggestions) SuggestionChip({ vm.fixTypo(typo, s) }, { Text(s, style = MaterialTheme.typography.titleMedium) })
+        TextButton({ vm.ignoreTypo(typo) }) { Text("Ignore") }
     }
 }
 

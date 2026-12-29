@@ -8,6 +8,8 @@ import io.github.nooknfi.sayit.core.RawVoice
 import io.github.nooknfi.sayit.core.SpeakerTracker
 import io.github.nooknfi.sayit.core.TextChunks
 import io.github.nooknfi.sayit.core.VoicePrint
+import io.github.nooknfi.sayit.core.Typo
+import io.github.nooknfi.sayit.core.Typos
 import io.github.nooknfi.sayit.core.VoicePlanner
 import io.github.nooknfi.sayit.core.Wav
 import org.junit.Assert.assertEquals
@@ -69,6 +71,18 @@ class CoreTest {
         assertNull(say(0f, 0f, 0f))
         t.reset()
         assertEquals(1, say(0f, 0f, 1f))
+    }
+
+    @Test fun typoMarksFollowTheText() {
+        val text = "I recieve teh"
+        val a = Typo(2, 9, "recieve", listOf("receive"))
+        val b = Typo(10, 13, "teh", listOf("the"))
+        assertEquals("I receive teh", Typos.fix(text, a, "receive"))
+        assertEquals("stale marks change nothing", "I receive teh", Typos.fix("I receive teh", a, "x"))
+        assertEquals(listOf(a), Typos.finished(listOf(a, b), text))
+        assertEquals("typing on keeps marks", listOf(a, b), Typos.keep(listOf(a, b), text, "$text "))
+        assertEquals("a growing word loses its mark", listOf(a), Typos.keep(listOf(a, b), text, text + "m"))
+        assertEquals("edits drop later marks", emptyList<Typo>(), Typos.keep(listOf(a, b), text, "We recieve teh"))
     }
 
     @Test fun languageCodes() {
