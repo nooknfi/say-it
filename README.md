@@ -6,6 +6,8 @@ An Android app that says what you type out loud, and translates speech between l
 
 Open the file on your phone. Android will ask you to allow installs from your browser the first time.
 
+<p><img src="docs/speak.png" width="240" alt="Typing text and picking a voice"> <img src="docs/translate.png" width="240" alt="Speech translated to English"> <img src="docs/languages.png" width="240" alt="Downloading languages"></p>
+
 ## What it does
 
 - **Speak:** type something and tap *Say it*. Pick from at least 12 voices, half female and half male, and adjust speed and pitch. Switch languages and it can translate your words first.
