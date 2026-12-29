@@ -132,16 +132,19 @@ private fun underline(typos: List<Typo>): VisualTransformation {
 /** Fixes for the first misspelled word; the next one follows once it's dealt with. */
 @Composable
 private fun Fixes(typo: Typo, vm: AppViewModel) = Column(Modifier.testTag("fixes")) {
-    Text(
-        if (typo.suggestions.isEmpty()) "Check the spelling of “${typo.word}”" else "Replace “${typo.word}” with",
-        style = MaterialTheme.typography.titleSmall,
-    )
+    // Ignore sits up here so long suggestions can't push it off the screen.
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (typo.suggestions.isEmpty()) "Check the spelling of “${typo.word}”" else "Replace “${typo.word}” with",
+            Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+        )
+        TextButton({ vm.ignoreTypo(typo) }) { Text("Ignore") }
+    }
     Row(
         Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (s in typo.suggestions) SuggestionChip({ vm.fixTypo(typo, s) }, { Text(s, style = MaterialTheme.typography.titleMedium) })
-        TextButton({ vm.ignoreTypo(typo) }) { Text("Ignore") }
     }
 }
 
