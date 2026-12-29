@@ -2,6 +2,7 @@ package io.github.nooknfi.sayit.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,10 +32,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
@@ -51,8 +56,13 @@ import io.github.nooknfi.sayit.UiState
 fun TranslateScreen(state: UiState, vm: AppViewModel, listen: (Mode) -> Unit) {
     val scroll = rememberLazyListState()
     val count = state.lines.size + if (state.live != null) 1 else 0
-    LaunchedEffect(count, state.live, state.lines.lastOrNull()?.translation) {
-        if (count > 0) scroll.animateScrollToItem(count - 1)
+    var listHeight by remember { mutableIntStateOf(0) }
+    LaunchedEffect(count, state.live, state.lines.lastOrNull()?.translation, listHeight) {
+        if (count > 0) {
+            scroll.animateScrollToItem(count - 1)
+            // Then on to the very end, in case the last bubble is taller than the space left.
+            scroll.scrollBy(100_000f)
+        }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -78,7 +88,7 @@ fun TranslateScreen(state: UiState, vm: AppViewModel, listen: (Mode) -> Unit) {
                 )
             }
         } else LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(), scroll,
+            Modifier.weight(1f).fillMaxWidth().onSizeChanged { listHeight = it.height }, scroll,
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(state.lines, key = { it.id }) { Bubble(it) { vm.replay(it) } }
