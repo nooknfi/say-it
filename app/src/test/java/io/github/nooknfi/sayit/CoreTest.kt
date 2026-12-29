@@ -5,7 +5,9 @@ import io.github.nooknfi.sayit.core.Languages
 import io.github.nooknfi.sayit.core.Pcm
 import io.github.nooknfi.sayit.core.Pitch
 import io.github.nooknfi.sayit.core.RawVoice
+import io.github.nooknfi.sayit.core.SpeakerTracker
 import io.github.nooknfi.sayit.core.TextChunks
+import io.github.nooknfi.sayit.core.VoicePrint
 import io.github.nooknfi.sayit.core.VoicePlanner
 import io.github.nooknfi.sayit.core.Wav
 import org.junit.Assert.assertEquals
@@ -53,6 +55,20 @@ class CoreTest {
             listOf(voice("en-gb-x-a-local", "GB"), voice("en-us-x-b-network", network = true), voice("en-us-x-b-local"), voice("en-US-language")), "US",
         )
         assertEquals(listOf("en-us-x-b-local", "en-gb-x-a-local"), c.map { it.name })
+    }
+
+    @Test fun peopleAreNumberedInOrderAndRecognisedAgain() {
+        val t = SpeakerTracker()
+        fun say(x: Float, y: Float, z: Float, seconds: Float = 2f) = t.identify(VoicePrint(floatArrayOf(x, y, z), seconds))
+        assertEquals(1, say(5f, 0.2f, 0f))
+        assertEquals(2, say(0f, 1f, 0.1f))
+        assertEquals(1, say(0.9f, 0.3f, 0.1f))
+        assertEquals("a quick word still matches", 2, say(0.2f, 1f, 0f, 0.4f))
+        assertNull("too short to be someone new", say(0f, 0f, 1f, 0.4f))
+        assertEquals(3, say(0f, 0f, 1f))
+        assertNull(say(0f, 0f, 0f))
+        t.reset()
+        assertEquals(1, say(0f, 0f, 1f))
     }
 
     @Test fun languageCodes() {

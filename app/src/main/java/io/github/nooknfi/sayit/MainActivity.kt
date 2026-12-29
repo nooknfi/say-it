@@ -73,6 +73,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) vm.stopListening()
+        if (!isChangingConfigurations) vm.rest()
     }
 }

@@ -2,6 +2,7 @@ package io.github.nooknfi.sayit.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,11 +34,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.nooknfi.sayit.AppViewModel
+import io.github.nooknfi.sayit.Join
 import io.github.nooknfi.sayit.Line
 import io.github.nooknfi.sayit.Mode
 import io.github.nooknfi.sayit.PackState
@@ -67,7 +70,7 @@ fun TranslateScreen(state: UiState, vm: AppViewModel, listen: (Mode) -> Unit) {
                     when {
                         state.starting -> "Getting ready to listen"
                         state.mode == Mode.ME -> "Go ahead, speak ${state.myLang.name}"
-                        state.mode != Mode.OFF -> "Listening"
+                        state.mode != Mode.OFF -> "Listening to everyone nearby"
                         else -> "Tap Auto-detect and let someone talk. You'll see and hear it in ${state.myLang.name}."
                     },
                     style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
@@ -96,19 +99,36 @@ fun TranslateScreen(state: UiState, vm: AppViewModel, listen: (Mode) -> Unit) {
 
 @Composable
 private fun Bubble(line: Line, replay: () -> Unit) = Card(
-    line.mine, "${line.from.name} to ${line.to.name}".takeIf { line.from != line.to } ?: line.from.name,
+    line.mine,
+    listOfNotNull(
+        if (line.mine) "You" else line.person?.let { "Person $it" },
+        "${line.from.name} to ${line.to.name}".takeIf { line.from != line.to } ?: line.from.name,
+    ).joinToString(", "),
     if (line.from == line.to) null else line.text, line.error ?: line.translation ?: "Translating…",
-    faded = line.translation == null, replay = replay.takeIf { line.translation != null },
+    faded = line.translation == null, replay = replay.takeIf { line.translation != null }, person = line.person,
+)
+
+/** Bubble colors for person 2, 3 and 4 as light background, light text, dark background, dark text. Person 1 is green. */
+private val peopleColors = listOf(
+    listOf(0xFFFFE3C2, 0xFF4A2800, 0xFF6B4210, 0xFFFFE3C2),
+    listOf(0xFFF3DCF7, 0xFF42104C, 0xFF5E2C69, 0xFFF3DCF7),
+    listOf(0xFFFFDAD9, 0xFF4F1216, 0xFF71292D, 0xFFFFDAD9),
 )
 
 @Composable
-private fun Card(mine: Boolean, label: String, original: String?, main: String, faded: Boolean, replay: (() -> Unit)? = null) {
+private fun Card(
+    mine: Boolean, label: String, original: String?, main: String, faded: Boolean,
+    replay: (() -> Unit)? = null, person: Int? = null,
+) {
     val c = MaterialTheme.colorScheme
-    val on = if (mine) c.onPrimaryContainer else c.onSecondaryContainer
+    val dark = isSystemInDarkTheme()
+    val own = if (mine || person == null) null else peopleColors.getOrNull((person - 1) % 4 - 1)
+    val on = if (mine) c.onPrimaryContainer else own?.let { Color(it[if (dark) 3 else 1]) } ?: c.onSecondaryContainer
+    val back = if (mine) c.primaryContainer else own?.let { Color(it[if (dark) 2 else 0]) } ?: c.secondaryContainer
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
         Surface(
             shape = RoundedCornerShape(20.dp, 20.dp, if (mine) 4.dp else 20.dp, if (mine) 20.dp else 4.dp),
-            color = if (mine) c.primaryContainer else c.secondaryContainer, contentColor = on,
+            color = back, contentColor = on,
             modifier = Modifier.fillMaxWidth(0.92f),
         ) {
             Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)) {
@@ -138,6 +158,22 @@ private fun Controls(state: UiState, vm: AppViewModel, listen: (Mode) -> Unit) =
         else Box(Modifier.fillMaxWidth().height(6.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)) {
             Box(Modifier.fillMaxWidth(level.coerceIn(0.02f, 1f)).height(6.dp).background(MaterialTheme.colorScheme.secondary))
         }
+        if (state.join != Join.NO) Text(
+            if (state.join == Join.TALKING) "Your turn. Speak ${state.myLang.name} and they'll hear ${state.theirLang.name}."
+            else "Playing it in ${state.theirLang.name}",
+            Modifier.fillMaxWidth().testTag("turn"), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+        )
+        if (state.mode == Mode.AUTO) Button(
+            vm::joinIn, Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("join"), shape = shape,
+        ) {
+            SmallIcon(R.drawable.ic_mic, null)
+            Spacer(Modifier.width(10.dp))
+            Text("Join in", style = MaterialTheme.typography.titleLarge)
+        }
+        if (state.join == Join.TALKING) Button(
+            { vm.startListening(Mode.AUTO) }, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = shape,
+            colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer),
+        ) { Text("Back to listening", style = MaterialTheme.typography.titleMedium) }
         Button(
             vm::stopListening, Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("stop"), shape = shape,
             colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError),

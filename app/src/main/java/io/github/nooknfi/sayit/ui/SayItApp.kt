@@ -89,7 +89,7 @@ fun SayItApp(state: UiState, vm: AppViewModel, listen: (Mode) -> Unit, installVo
     if (state.offerPack) AlertDialog(
         onDismissRequest = vm::dismissPackOffer,
         title = { Text("Download auto-detect?") },
-        text = { Text("Auto-detect needs a one-time 161 MB download. After that it works offline, and what it hears stays on your phone.") },
+        text = { Text("Auto-detect needs a one-time 190 MB download. After that it works offline, and what it hears stays on your phone.") },
         confirmButton = { TextButton(vm::downloadPack) { Text("Download") } },
         dismissButton = { TextButton(vm::dismissPackOffer) { Text("Not now") } },
     )

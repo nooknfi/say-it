@@ -84,7 +84,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.section(title: String
 
 @Composable
 private fun AutoDetectPack(state: UiState, vm: AppViewModel) = when (val p = state.pack) {
-    PackState.Missing -> Panel("Auto-detect", "Recognises the language someone is speaking, offline. 161 MB.") {
+    PackState.Missing -> Panel("Auto-detect", "Recognizes which language is spoken and who is talking, offline. 190 MB.") {
         Button(vm::downloadPack) { Text("Download") }
     }
     is PackState.Downloading -> Panel("Auto-detect", "Downloading ${(p.progress * 100).toInt()}%. Keep Say it open.") {

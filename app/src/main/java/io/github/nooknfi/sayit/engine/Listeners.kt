@@ -17,11 +17,14 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
+import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import io.github.nooknfi.sayit.core.Lang
 import io.github.nooknfi.sayit.core.Languages
 import io.github.nooknfi.sayit.core.TextChunks
+import io.github.nooknfi.sayit.core.VoicePrint
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -30,7 +33,7 @@ import kotlin.math.sqrt
 /** Callbacks always arrive on the main thread. [lang] is null when the listener could not tell. */
 interface HeardListener {
     fun onPartial(text: String, lang: Lang?)
-    fun onFinal(text: String, lang: Lang?)
+    fun onFinal(text: String, lang: Lang?, voice: VoicePrint? = null)
     fun onLevel(level: Float) {}
     fun onFailed(message: String, languageUnsupported: Boolean = false)
 }
@@ -45,7 +48,10 @@ interface Listener {
  * Splits live sound into phrases and transcribes them with Whisper, which also names the language.
  * While someone is still talking it re-reads the phrase so far, giving running captions.
  */
-class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
+class AutoDetector(pack: SpeechPack) {
+    /** Who hears about what is fed from now on. */
+    @Volatile var out: HeardListener? = null
+
     private val ui = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val queued = AtomicInteger()
@@ -70,6 +76,8 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
         ),
     )
 
+    private val voices = SpeakerEmbeddingExtractor(config = SpeakerEmbeddingExtractorConfig(model = pack.speaker))
+
     private val phrase = ArrayDeque<FloatArray>()
     private var sincePartial = 0
 
@@ -82,7 +90,7 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
             sincePartial += window.size
             if (sincePartial >= RATE * 1.2 && queued.get() == 0) {
                 sincePartial = 0
-                decode(join(), final = false)
+                decode(join(), null)
             }
         } else {
             sincePartial = 0
@@ -108,26 +116,45 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
      */
     private fun drain(): Boolean {
         if (vad.empty()) return false
-        while (!vad.empty()) vad.pop()
-        decode(join(), final = true)
+        val speech = ArrayList<FloatArray>()
+        while (!vad.empty()) {
+            speech += vad.front().samples
+            vad.pop()
+        }
+        // Without the pauses, the detector's cut is the better one for recognising a voice.
+        decode(join(), join(speech))
         phrase.clear()
         sincePartial = 0
         return true
     }
 
-    private fun join(): FloatArray {
-        val all = FloatArray(phrase.sumOf { it.size })
+    private fun join(pieces: Collection<FloatArray> = phrase): FloatArray {
+        val all = FloatArray(pieces.sumOf { it.size })
         var at = 0
-        for (p in phrase) { p.copyInto(all, at); at += p.size }
+        for (p in pieces) { p.copyInto(all, at); at += p.size }
         return all
     }
 
-    private fun decode(samples: FloatArray, final: Boolean) {
+    private fun voiceOf(speech: FloatArray): VoicePrint? {
+        val stream = voices.createStream()
+        try {
+            stream.acceptWaveform(speech, RATE)
+            stream.inputFinished()
+            if (!voices.isReady(stream)) return null
+            return VoicePrint(voices.compute(stream), speech.size / RATE.toFloat())
+        } finally {
+            stream.release()
+        }
+    }
+
+    /** [speech] is set once the phrase has ended; until then this is a running caption. */
+    private fun decode(samples: FloatArray, speech: FloatArray?) {
+        val out = out ?: return
         queued.incrementAndGet()
         worker.execute {
             try {
                 // A finished phrase is waiting, so running captions can be skipped.
-                if (!final && queued.get() > 1) return@execute
+                if (speech == null && queued.get() > 1) return@execute
                 val stream = recognizer.createStream()
                 val (text, lang) = try {
                     stream.acceptWaveform(samples, RATE)
@@ -137,8 +164,9 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
                 } finally {
                     stream.release()
                 }
+                val voice = if (speech != null && text.isNotEmpty()) voiceOf(speech) else null
                 ui.post {
-                    if (final) out.onFinal(text, lang) else if (text.isNotEmpty()) out.onPartial(text, lang)
+                    if (speech != null) out.onFinal(text, lang, voice) else if (text.isNotEmpty()) out.onPartial(text, lang)
                 }
             } catch (e: Exception) {
                 ui.post { out.onFailed("Auto-detect stopped working: ${e.message}") }
@@ -151,7 +179,7 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
     /** Call after the last [feed]. Phrases already heard are still delivered. */
     fun close() {
         vad.release()
-        worker.execute { recognizer.release() }
+        worker.execute { recognizer.release(); voices.release() }
         worker.shutdown()
     }
 
@@ -162,25 +190,48 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
     }
 }
 
+/** Keeps the loaded speech model between turns, so listening again starts at once. One user at a time. */
+class DetectorHolder(private val pack: SpeechPack) {
+    private var detector: AutoDetector? = null
+
+    @Synchronized fun use(block: (AutoDetector) -> Unit) = block(detector ?: AutoDetector(pack).also { detector = it })
+
+    /** Frees the memory once nobody is using it. */
+    fun release() {
+        thread(name = "say-it-release") {
+            synchronized(this) {
+                detector?.close()
+                detector = null
+            }
+        }
+    }
+}
+
 /** Runs [AutoDetector] on the microphone. */
-class AutoListener(pack: SpeechPack, private val out: HeardListener, onReady: () -> Unit) : Listener {
+class AutoListener(holder: DetectorHolder, private val out: HeardListener, onReady: () -> Unit) : Listener {
     private val ui = Handler(Looper.getMainLooper())
     @Volatile override var muted = false
     @Volatile private var running = true
 
     init {
-        thread(name = "say-it-mic") { capture(pack, onReady) }
+        thread(name = "say-it-mic") {
+            try {
+                holder.use { if (running) capture(it, onReady) }
+            } catch (e: Throwable) {
+                ui.post { if (running) out.onFailed("Couldn't start auto-detect: ${e.message}") }
+            }
+        }
     }
 
     @SuppressLint("MissingPermission") // MainActivity asks before starting.
-    private fun capture(pack: SpeechPack, onReady: () -> Unit) {
-        var detector: AutoDetector? = null
+    private fun capture(detector: AutoDetector, onReady: () -> Unit) {
         var mic: AudioRecord? = null
         try {
-            detector = AutoDetector(pack, object : HeardListener by out {
+            detector.reset()
+            detector.out = object : HeardListener by out {
                 override fun onPartial(text: String, lang: Lang?) { if (running) out.onPartial(text, lang) }
                 override fun onFailed(message: String, languageUnsupported: Boolean) { if (running) out.onFailed(message) }
-            })
+            }
             val min = AudioRecord.getMinBufferSize(AutoDetector.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             mic = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION, AutoDetector.RATE,
@@ -216,7 +267,8 @@ class AutoListener(pack: SpeechPack, private val out: HeardListener, onReady: ()
         } finally {
             mic?.runCatching { stop() }
             mic?.release()
-            detector?.close()
+            detector.reset()
+            detector.out = null
         }
     }
 

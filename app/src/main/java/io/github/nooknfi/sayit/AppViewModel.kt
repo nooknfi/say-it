@@ -8,7 +8,10 @@ import androidx.lifecycle.viewModelScope
 import io.github.nooknfi.sayit.core.Lang
 import io.github.nooknfi.sayit.core.Languages
 import io.github.nooknfi.sayit.core.SayVoice
+import io.github.nooknfi.sayit.core.SpeakerTracker
+import io.github.nooknfi.sayit.core.VoicePrint
 import io.github.nooknfi.sayit.engine.AutoListener
+import io.github.nooknfi.sayit.engine.DetectorHolder
 import io.github.nooknfi.sayit.engine.HeardListener
 import io.github.nooknfi.sayit.engine.KnownLanguageListener
 import io.github.nooknfi.sayit.engine.Listener
@@ -30,6 +33,9 @@ enum class Tab { SPEAK, TRANSLATE, LANGUAGES }
 /** AUTO: any language to mine. THEM: a chosen language to mine. ME: mine to theirs. */
 enum class Mode { OFF, AUTO, THEM, ME }
 
+/** Joining a conversation: your turn to talk, then your translation plays, then listening resumes. */
+enum class Join { NO, TALKING, PLAYING }
+
 data class Line(
     val id: Long,
     val mine: Boolean,
@@ -38,6 +44,8 @@ data class Line(
     val text: String,
     val translation: String? = null,
     val error: String? = null,
+    /** Which voice said it, numbered from 1, when known. */
+    val person: Int? = null,
 )
 
 data class Live(val text: String, val from: Lang?, val translation: String = "")
@@ -67,6 +75,7 @@ data class UiState(
     // Translate
     val theirLang: Lang = Languages.get("es"),
     val mode: Mode = Mode.OFF,
+    val join: Join = Join.NO,
     val starting: Boolean = false,
     val level: Float = 0f,
     val live: Live? = null,
@@ -90,6 +99,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val speaker = Speaker(app)
     private val translator = TranslationEngine()
     private val pack = SpeechPack(app)
+    private val detector = DetectorHolder(pack)
+    private val people = SpeakerTracker()
 
     private var listener: Listener? = null
     private var speakJob: Job? = null
@@ -124,7 +135,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun messageShown() = set { it.copy(message = null) }
 
     fun openTab(tab: Tab) {
-        if (tab != Tab.TRANSLATE) stopListening()
+        if (tab != Tab.TRANSLATE) rest()
         set { it.copy(tab = tab) }
     }
 
@@ -234,10 +245,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!on) speaker.stop()
     }
 
-    fun clearLines() = set { it.copy(lines = emptyList()) }
+    fun clearLines() {
+        people.reset()
+        set { it.copy(lines = emptyList()) }
+    }
+
     fun dismissPackOffer() = set { it.copy(offerPack = false) }
 
-    fun startListening(mode: Mode) {
+    fun startListening(mode: Mode) = begin(mode, Join.NO)
+
+    /** Your turn in a conversation being followed: talk once, it plays in their language, then listening resumes. */
+    fun joinIn() = begin(Mode.ME, Join.TALKING)
+
+    private fun begin(mode: Mode, join: Join) {
         stopListening()
         stopSpeaking()
         val s = _state.value
@@ -248,10 +268,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (s.pack is PackState.Downloading) show("Auto-detect is still downloading.")
             return
         }
-        set { it.copy(mode = mode, starting = useAuto, level = 0f, live = null) }
+        set { it.copy(mode = mode, join = join, starting = useAuto, level = 0f, live = null) }
         val heard = object : HeardListener {
             override fun onPartial(text: String, lang: Lang?) = showLive(text, lang, mode)
-            override fun onFinal(text: String, lang: Lang?) = finishPhrase(text, lang, mode)
+            override fun onFinal(text: String, lang: Lang?, voice: VoicePrint?) {
+                if (join == Join.TALKING) {
+                    finishTurn(text)
+                } else {
+                    finishPhrase(text, lang, mode, voice?.takeIf { mode == Mode.AUTO }?.let(people::identify))
+                }
+            }
             override fun onLevel(level: Float) = set { it.copy(level = level) }
             override fun onFailed(message: String, languageUnsupported: Boolean) {
                 stopListening()
@@ -259,7 +285,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         listener = if (useAuto) {
-            AutoListener(pack, heard) { set { it.copy(starting = false) } }
+            AutoListener(detector, heard) { set { it.copy(starting = false) } }
         } else {
             KnownLanguageListener(app, if (mode == Mode.ME) s.myLang else s.theirLang, heard)
         }
@@ -269,7 +295,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         listener?.stop()
         listener = null
         liveJob?.cancel()
-        set { it.copy(mode = Mode.OFF, starting = false, live = null, level = 0f) }
+        if (_state.value.join == Join.PLAYING) speaker.stop()
+        set { it.copy(mode = Mode.OFF, join = Join.NO, starting = false, live = null, level = 0f) }
+    }
+
+    /** Stops listening and frees the speech model's memory. */
+    fun rest() {
+        stopListening()
+        detector.release()
+    }
+
+    internal fun finishTurn(text: String) {
+        if (_state.value.join != Join.TALKING || text.isBlank()) return
+        set { it.copy(join = Join.PLAYING, level = 0f) }
+        listener?.stop()
+        listener = null
+        val turn = finishPhrase(text, null, Mode.ME, aloud = true)
+        viewModelScope.launch {
+            turn.join()
+            if (_state.value.join == Join.PLAYING) startListening(Mode.AUTO)
+        }
     }
 
     /** Which way to translate something heard in [heard]. */
@@ -290,11 +335,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun finishPhrase(text: String, lang: Lang?, mode: Mode) {
+    internal fun finishPhrase(text: String, lang: Lang?, mode: Mode, person: Int? = null, aloud: Boolean = false): Job {
         liveJob?.cancel()
         set { it.copy(live = null) }
-        if (text.isBlank()) return
-        viewModelScope.launch {
+        return viewModelScope.launch {
+            if (text.isBlank()) return@launch
             phraseOrder.withLock {
                 val heard = lang ?: if (mode == Mode.AUTO) runCatching { translator.identify(text) }.getOrNull() else null
                 val s = _state.value
@@ -303,13 +348,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (mode == Mode.AUTO && from != s.myLang) rememberTheirs(from)
                 val id = nextId++
                 val same = from == to
-                set { it.copy(lines = it.lines + Line(id, mode == Mode.ME, from, to, text, if (same) text else null)) }
+                set { it.copy(lines = it.lines + Line(id, mode == Mode.ME, from, to, text, if (same) text else null, person = person)) }
                 if (same) return@withLock
                 try {
                     val t = translator.translate(text, from.code, to.code)
                     set { st -> st.copy(lines = st.lines.map { if (it.id == id) it.copy(translation = t) else it }) }
                     refreshDownloaded()
-                    if (_state.value.speakAloud) aloud(t, to)
+                    // Don't talk over someone who is taking their turn.
+                    if (aloud || _state.value.let { it.speakAloud && it.join == Join.NO }) playAloud(t, to)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: NoVoiceException) {
@@ -325,7 +371,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun aloud(text: String, lang: Lang) {
+    private suspend fun playAloud(text: String, lang: Lang) {
         loadVoices(lang)
         val during = listener
         during?.muted = true
@@ -339,7 +385,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun replay(line: Line) {
         val t = line.translation ?: return
         viewModelScope.launch {
-            try { aloud(t, line.to) } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
+            try { playAloud(t, line.to) } catch (e: CancellationException) { throw e } catch (e: Exception) { explain(e) }
         }
     }
 
@@ -403,13 +449,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelPack() { packJob?.cancel() }
 
     fun deletePack() {
-        stopListening()
+        rest()
         pack.delete()
         set { it.copy(pack = PackState.Missing) }
     }
 
     override fun onCleared() {
         listener?.stop()
+        detector.release()
         speaker.close()
         translator.close()
     }

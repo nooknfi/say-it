@@ -12,6 +12,8 @@ import androidx.test.uiautomator.Until
 import io.github.nooknfi.sayit.core.Gender
 import io.github.nooknfi.sayit.core.Lang
 import io.github.nooknfi.sayit.core.Languages
+import io.github.nooknfi.sayit.core.SpeakerTracker
+import io.github.nooknfi.sayit.core.VoicePrint
 import io.github.nooknfi.sayit.core.Wav
 import io.github.nooknfi.sayit.engine.AutoDetector
 import io.github.nooknfi.sayit.engine.HeardListener
@@ -106,15 +108,19 @@ class AppTest {
         until(400, "speech pack") { state.pack == PackState.Ready }
 
         val pack = SpeechPack(activity)
-        val finals = LinkedBlockingQueue<Pair<String, Lang?>>()
+        val finals = LinkedBlockingQueue<Triple<String, Lang?, VoicePrint?>>()
+        val people = SpeakerTracker()
+        val persons = ArrayList<Int?>()
         var partials = 0
-        val detector = AutoDetector(pack, object : HeardListener {
+        val detector = AutoDetector(pack)
+        detector.out = object : HeardListener {
             override fun onPartial(text: String, lang: Lang?) { partials++; Log.i("SayItTest", "partial ${lang?.code} $text") }
-            override fun onFinal(text: String, lang: Lang?) { finals += text to lang }
-            override fun onFailed(message: String, languageUnsupported: Boolean) { finals += message to null }
-        })
-        for (code in listOf("es", "fr", "vi")) {
-            val pcm = Wav.read(ins.context.assets.open("$code.wav"))!!
+            override fun onFinal(text: String, lang: Lang?, voice: VoicePrint?) { finals += Triple(text, lang, voice) }
+            override fun onFailed(message: String, languageUnsupported: Boolean) { finals += Triple(message, null, null) }
+        }
+        for (clip in listOf("es", "fr", "es2", "vi", "fr")) {
+            val code = clip.take(2)
+            val pcm = Wav.read(ins.context.assets.open("$clip.wav"))!!
             val t0 = System.currentTimeMillis()
             for (i in 0 until pcm.samples.size / AutoDetector.WINDOW) {
                 detector.feed(pcm.samples.copyOfRange(i * AutoDetector.WINDOW, (i + 1) * AutoDetector.WINDOW))
@@ -127,14 +133,18 @@ class AppTest {
             val heard = finals.poll(60, TimeUnit.SECONDS) ?: throw AssertionError("nothing heard for $code")
             Log.i("SayItTest", "final $code -> ${heard.second?.code} ${heard.first} after ${System.currentTimeMillis() - said} ms")
             assertEquals(code, heard.second?.code)
+            val person = heard.third?.let(people::identify)
+            persons += person
             val before = state.lines.size
-            onMain { vm.finishPhrase(heard.first, heard.second, Mode.AUTO) }
+            onMain { vm.finishPhrase(heard.first, heard.second, Mode.AUTO, person) }
             until(180, "translation of $code") { state.lines.size > before && state.lines.last().let { it.translation != null || it.error != null } }
             Log.i("SayItTest", "translated ${state.lines.last()}")
             assertEquals(null, state.lines.last().error)
             assertEquals(code, state.theirLang.code)
         }
         detector.close()
+        Log.i("SayItTest", "persons $persons")
+        assertEquals(listOf<Int?>(1, 2, 1, 3, 2), persons)
         assertTrue("running captions appeared", partials > 0)
         shot("5-translate")
 
@@ -142,6 +152,19 @@ class AppTest {
         tap("Auto-detect")
         until(60, "microphone") { state.mode == Mode.AUTO && !state.starting }
         shot("6-listening")
+
+        // Take a turn: it plays in their language even with reading aloud off, then listening resumes.
+        tap("Join in")
+        until(10, "my turn") { state.join == Join.TALKING }
+        shot("6b-join")
+        assertEquals(Join.TALKING, state.join)
+        val spoken = state.lines.size
+        onMain { vm.finishTurn("Nice to meet you both.") }
+        until(180, "my turn was translated") { state.lines.size > spoken && state.lines.last().translation != null }
+        assertTrue(state.lines.last().mine)
+        Log.i("SayItTest", "my turn ${state.lines.last().translation}")
+        until(60, "listening again") { state.mode == Mode.AUTO && state.join == Join.NO && !state.starting }
+        shot("6c-after-join")
         tap("Stop listening")
         until(10, "stopped") { state.mode == Mode.OFF }
         assertEquals(null, state.message?.takeIf { it.text.startsWith("Couldn't") })

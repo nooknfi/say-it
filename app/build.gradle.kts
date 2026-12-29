@@ -12,9 +12,20 @@ android {
         applicationId = "io.github.nooknfi.sayit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // GitHub Actions supplies the permanent key from the repo's secrets. Without it, builds use a debug key.
+    val keystore = System.getenv("SAYIT_KEYSTORE").orEmpty()
+    signingConfigs {
+        if (keystore.isNotEmpty()) create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("SAYIT_KEYSTORE_PASSWORD")
+            keyAlias = "sayit"
+            keyPassword = System.getenv("SAYIT_KEYSTORE_PASSWORD")
+        }
     }
 
     buildTypes {
@@ -25,8 +36,7 @@ android {
         release {
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             isMinifyEnabled = false
-            // Signed with the build machine's debug key. See "Updates" in the README.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (keystore.isNotEmpty()) "release" else "debug")
         }
     }
     compileOptions {

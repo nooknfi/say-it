@@ -10,13 +10,46 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew testDebugUnitTest assembleRelease --stacktrace
-      - run: cp app/build/outputs/apk/release/app-release.apk say-it.apk && ls -l say-it.apk
+      - name: Load the signing key
+        id: key
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          KEY: ${{ secrets.KEYSTORE_BASE64 }}
+          SAYIT_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEY" ] && [ -z "$SAYIT_KEYSTORE_PASSWORD" ]; then
+            echo "::notice::No signing key yet, so this build won't be published. See Signing in the README."; exit 0
+          fi
+          if [ -z "$KEY" ] || [ -z "$SAYIT_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add both secrets: KEYSTORE_BASE64 and KEYSTORE_PASSWORD."; exit 1
+          fi
+          umask 077
+          tr -d ' \r\n' <<<"$KEY" | base64 -d > "$RUNNER_TEMP/say-it.jks" || { echo "::error::KEYSTORE_BASE64 isn't a complete copy of the key."; exit 1; }
+          keytool -list -keystore "$RUNNER_TEMP/say-it.jks" -storepass:env SAYIT_KEYSTORE_PASSWORD -alias sayit >/dev/null \
+            || { echo "::error::The key couldn't be opened. Check KEYSTORE_PASSWORD, and that the key's alias is sayit."; exit 1; }
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Test and build
+        env:
+          SAYIT_KEYSTORE: ${{ steps.key.outputs.signed == 'true' && format('{0}/say-it.jks', runner.temp) || '' }}
+          SAYIT_KEYSTORE_PASSWORD: ${{ steps.key.outputs.signed == 'true' && secrets.KEYSTORE_PASSWORD || '' }}
+        run: ./gradlew testDebugUnitTest assembleRelease --stacktrace
+      - name: Check the signature
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk say-it.apk && ls -l say-it.apk
+          certs=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs say-it.apk)
+          echo "$certs"
+          if [ "${{ steps.key.outputs.signed }}" = true ] && grep -q "CN=Android Debug" <<<"$certs"; then
+            echo "::error::Expected the permanent key but got the debug key."; exit 1
+          fi
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/say-it.jks"
       - uses: actions/upload-artifact@v4
         with: { name: say-it-apk, path: say-it.apk }
 
@@ -58,8 +91,9 @@ jobs:
           git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" test-results
 
   # Publishes a release when main has a versionName that hasn't been released yet.
+  # Only builds signed with the permanent key are published, so phones can always update.
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
     needs: [build, phone-test]
     runs-on: ubuntu-latest
     permissions:
