@@ -2,14 +2,13 @@ package io.github.nooknfi.sayit
 
 import android.os.ParcelFileDescriptor
 import android.util.Log
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import io.github.nooknfi.sayit.core.Gender
 import io.github.nooknfi.sayit.core.Lang
 import io.github.nooknfi.sayit.core.Languages
@@ -19,6 +18,7 @@ import io.github.nooknfi.sayit.engine.HeardListener
 import io.github.nooknfi.sayit.engine.SpeechPack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,22 +28,40 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class AppTest {
     @get:Rule(order = 0) val mic: GrantPermissionRule = GrantPermissionRule.grant(android.Manifest.permission.RECORD_AUDIO)
-    @get:Rule(order = 1) val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 1) val scenario = ActivityScenarioRule(MainActivity::class.java)
 
     private val ins = InstrumentationRegistry.getInstrumentation()
-    private val state get() = ui.activity.vm.state.value
+    private val device = UiDevice.getInstance(ins)
+    private lateinit var activity: MainActivity
+    private val vm get() = activity.vm
+    private val state get() = vm.state.value
+
+    @Before fun open() {
+        scenario.scenario.onActivity { activity = it }
+    }
+
+    private fun onMain(f: () -> Unit) = ins.runOnMainSync(f)
+
+    /** Taps the last match, because titles come before buttons. */
+    private fun tap(text: String) {
+        assertTrue("$text is on screen", device.wait(Until.hasObject(By.text(text)), 15_000))
+        device.findObjects(By.text(text)).last().click()
+    }
 
     private fun shot(name: String) {
-        ui.waitForIdle()
-        Thread.sleep(800)
+        Thread.sleep(1500)
         ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand("screencap -p /sdcard/Download/$name.png")).use { it.readBytes() }
     }
 
-    private fun until(seconds: Int, what: String, ok: () -> Boolean) = try {
-        ui.waitUntil(seconds * 1000L) { ok() }
-    } catch (e: Throwable) {
-        shot("failed")
-        throw AssertionError("Timed out: $what. State: $state", e)
+    private fun until(seconds: Int, what: String, ok: () -> Boolean) {
+        val end = System.currentTimeMillis() + seconds * 1000L
+        while (!ok()) {
+            if (System.currentTimeMillis() > end) {
+                shot("failed")
+                throw AssertionError("Timed out: $what. State: $state")
+            }
+            Thread.sleep(20)
+        }
     }
 
     @Test fun speaksTypedTextInTenOrMoreVoices() {
@@ -56,11 +74,12 @@ class AppTest {
         for ((name, gender) in mapOf("iol" to Gender.MALE, "tpd" to Gender.MALE, "sfg" to Gender.FEMALE, "tpc" to Gender.FEMALE)) {
             voices.firstOrNull { it.natural && "-$name-" in it.engineVoice }?.let { assertEquals(name, gender, it.gender) }
         }
-        ui.onNodeWithTag("input").performTextInput("Hello! Could I get a coffee, please?")
+        device.findObject(By.clazz("android.widget.EditText")).text = "Hello! Could I get a coffee, please?"
+        until(10, "typing") { state.text.startsWith("Hello") }
         shot("1-speak")
         for (v in listOf(voices.first(), voices.last())) {
-            ui.runOnUiThread { ui.activity.vm.chooseVoice(v) }
-            ui.onNodeWithTag("say").performClick()
+            onMain { vm.chooseVoice(v) }
+            tap("Say it")
             until(20, "speech starts") { state.speaking }
             until(60, "speech ends") { !state.speaking }
             assertEquals(null, state.message)
@@ -68,25 +87,25 @@ class AppTest {
     }
 
     @Test fun translatesTypedText() {
-        ui.runOnUiThread { ui.activity.vm.setSpeakLang(Languages.get("es")); ui.activity.vm.setText("Where is the train station?") }
-        ui.onNodeWithTag("say").performClick()
+        onMain { vm.setSpeakLang(Languages.get("es")); vm.setText("Where is the train station?") }
+        tap("Say it")
         until(180, "translation") { state.spokenTranslation.isNotEmpty() }
         assertTrue(state.spokenTranslation, state.spokenTranslation.lowercase().contains("tren"))
         shot("2-speak-spanish")
-        ui.runOnUiThread { ui.activity.vm.stopSpeaking(); ui.activity.vm.setSpeakLang(Languages.english) }
+        onMain { vm.stopSpeaking(); vm.setSpeakLang(Languages.english) }
     }
 
     @Test fun detectsLanguageAndTranslates() {
-        ui.runOnUiThread { ui.activity.vm.setSpeakAloud(false) }
-        ui.onNodeWithTag("tab_TRANSLATE").performClick()
+        onMain { vm.setSpeakAloud(false) }
+        tap("Translate")
         shot("3-translate-empty")
-        ui.onNodeWithTag("auto").performClick()
-        ui.onNodeWithText("Download auto-detect?").assertExists()
+        tap("Auto-detect")
+        assertTrue(device.wait(Until.hasObject(By.text("Download auto-detect?")), 10_000))
         shot("4-auto-detect-offer")
-        ui.runOnUiThread { ui.activity.vm.downloadPack() }
+        tap("Download")
         until(400, "speech pack") { state.pack == PackState.Ready }
 
-        val pack = SpeechPack(ui.activity)
+        val pack = SpeechPack(activity)
         val finals = LinkedBlockingQueue<Pair<String, Lang?>>()
         var partials = 0
         val detector = AutoDetector(pack, object : HeardListener {
@@ -109,7 +128,7 @@ class AppTest {
             Log.i("SayItTest", "final $code -> ${heard.second?.code} ${heard.first} after ${System.currentTimeMillis() - said} ms")
             assertEquals(code, heard.second?.code)
             val before = state.lines.size
-            ui.runOnUiThread { ui.activity.vm.finishPhrase(heard.first, heard.second, Mode.AUTO) }
+            onMain { vm.finishPhrase(heard.first, heard.second, Mode.AUTO) }
             until(180, "translation of $code") { state.lines.size > before && state.lines.last().let { it.translation != null || it.error != null } }
             Log.i("SayItTest", "translated ${state.lines.last()}")
             assertEquals(null, state.lines.last().error)
@@ -120,20 +139,20 @@ class AppTest {
         shot("5-translate")
 
         // The real microphone path: starts, stays up, and stops.
-        ui.onNodeWithTag("auto").performClick()
+        tap("Auto-detect")
         until(60, "microphone") { state.mode == Mode.AUTO && !state.starting }
         shot("6-listening")
-        ui.onNodeWithTag("stop").performClick()
+        tap("Stop listening")
         until(10, "stopped") { state.mode == Mode.OFF }
         assertEquals(null, state.message?.takeIf { it.text.startsWith("Couldn't") })
     }
 
     @Test fun managesLanguages() {
-        ui.onNodeWithTag("tab_LANGUAGES").performClick()
+        tap("Languages")
         shot("7-languages")
-        ui.runOnUiThread { ui.activity.vm.download(listOf(Languages.get("de"))) }
+        onMain { vm.download(listOf(Languages.get("de"))) }
         until(180, "German") { "de" in state.downloaded }
-        ui.runOnUiThread { ui.activity.vm.delete(Languages.get("de")) }
+        onMain { vm.delete(Languages.get("de")) }
         until(20, "German removed") { "de" !in state.downloaded }
     }
 }
