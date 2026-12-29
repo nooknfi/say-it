@@ -91,7 +91,7 @@ fun SpeakScreen(state: UiState, vm: AppViewModel, installVoices: () -> Unit) {
                     Text("Check spelling", style = MaterialTheme.typography.bodyLarge)
                     state.noSpellCheckFor?.let {
                         Text(
-                            "This phone has no ${it.name} spell checker turned on. Look for Spell checker in its Settings.",
+                            "Not available for ${it.name} on this phone.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

@@ -95,13 +95,19 @@ class AppTest {
         until(30, "spelling is checked") { state.typos.size == 2 || state.noSpellCheckFor != null }
         Log.i("SayItTest", "typos ${state.typos} unavailable=${state.noSpellCheckFor}")
         shot("8-spelling")
-        assertEquals("this phone can check English", null, state.noSpellCheckFor)
+        assertEquals(null, state.noSpellCheckFor)
         tap("receive")
         until(10, "first word fixed") { state.text == "I will receive the package tomorow" }
         until(10, "second word offered") { state.typos.singleOrNull()?.word == "tomorow" }
         tap("Ignore")
         until(10, "ignored") { state.typos.isEmpty() }
-        onMain { vm.setText("") }
+        // Text that gets translated first is checked in the language it's typed in.
+        onMain { vm.setSpeakLang(Languages.get("es")); vm.setText("Were is the hospitl ") }
+        until(30, "English checked") { state.typos.map { it.word } == listOf("hospitl") }
+        onMain { vm.setTranslateFirst(false); vm.setText("Donde esta la estacion ") }
+        until(30, "Spanish checked") { state.typos.any { it.suggestions.firstOrNull() == "estación" } }
+        shot("9-spelling-spanish")
+        onMain { vm.setTranslateFirst(true); vm.setSpeakLang(Languages.english); vm.setText("") }
     }
 
     @Test fun translatesTypedText() {
