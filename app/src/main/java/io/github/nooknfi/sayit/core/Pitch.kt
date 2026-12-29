@@ -42,8 +42,12 @@ object Pitch {
     private const val MIN_HZ = 70
     private const val MAX_HZ = 350
 
-    /** Median speaking pitch in Hz, or null when there is too little voiced sound to tell. */
-    fun median(pcm: Pcm): Double? {
+    /**
+     * The low end (20th percentile) of a voice's pitch in Hz, or null when there is too little voiced
+     * sound to tell. Lively male voices can average as high as calm female ones, but they still drop
+     * lower, so this separates the two much better than the average does.
+     */
+    fun low(pcm: Pcm): Double? {
         // Decimate to about 8 kHz: plenty for pitch, and much faster.
         val step = (pcm.sampleRate / 8000).coerceAtLeast(1)
         val x = FloatArray(pcm.samples.size / step) { i ->
@@ -63,7 +67,7 @@ object Pitch {
         }
         if (found.size < 5) return null
         found.sort()
-        return found[found.size / 2]
+        return found[found.size / 5]
     }
 
     private fun frame(x: FloatArray, start: Int, window: Int, minLag: Int, maxLag: Int): Int? {

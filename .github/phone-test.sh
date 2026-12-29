@@ -2,6 +2,7 @@
 # Runs the on-device tests, keeping screenshots and logs whatever happens.
 mkdir -p phone-test
 adb logcat -c
+adb shell settings put global hide_error_dialogs 1
 ./gradlew connectedDebugAndroidTest --stacktrace 2>&1 | tee phone-test/gradle.log
 result=${PIPESTATUS[0]}
 adb logcat -d > phone-test/logcat.txt

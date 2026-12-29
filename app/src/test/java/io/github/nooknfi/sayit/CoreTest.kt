@@ -24,14 +24,14 @@ class CoreTest {
     )
 
     @Test fun pitchOfKnownTones() {
-        for (hz in listOf(90.0, 120.0, 150.0, 190.0, 220.0, 260.0)) assertEquals(hz, Pitch.median(tone(hz))!!, hz * 0.05)
-        assertNull(Pitch.median(Pcm(FloatArray(48000), 24000)))
+        for (hz in listOf(90.0, 120.0, 150.0, 190.0, 220.0, 260.0)) assertEquals(hz, Pitch.low(tone(hz))!!, hz * 0.05)
+        assertNull(Pitch.low(Pcm(FloatArray(48000), 24000)))
     }
 
     @Test fun recordedFemaleVoiceIsFemale() {
         val pcm = Wav.read(javaClass.getResourceAsStream("/en.wav")!!)!!
         assertEquals(16000, pcm.sampleRate)
-        assertEquals(Gender.FEMALE, VoicePlanner.genderOf(Pitch.median(pcm)!!))
+        assertEquals(Gender.FEMALE, VoicePlanner.genderOf(Pitch.low(pcm)!!))
     }
 
     @Test fun everyPhoneGetsAtLeastTwelveDistinctVoices() {

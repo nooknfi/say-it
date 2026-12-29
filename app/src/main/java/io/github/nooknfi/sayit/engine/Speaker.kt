@@ -64,7 +64,7 @@ private class Tts(context: Context) {
 }
 
 class Speaker(private val context: Context) {
-    private val prefs = context.getSharedPreferences("voice_pitch", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("voice_low_pitch", Context.MODE_PRIVATE)
     private val main = Tts(context)
 
     // A second connection measures voices quietly, without holding up speech.
@@ -96,7 +96,7 @@ class Speaker(private val context: Context) {
         val ok = withTimeoutOrNull(10_000) {
             measuring.run { id -> measuring.engine.synthesizeToFile("1, 2, 3, 4, 5, 6, 7, 8.", Bundle(), file, id) }
         } ?: false
-        val hz = if (ok) runCatching { Wav.read(file.inputStream())?.let(Pitch::median) }.getOrNull() else null
+        val hz = if (ok) runCatching { Wav.read(file.inputStream())?.let(Pitch::low) }.getOrNull() else null
         Log.d("SayIt", "voice $voice measured ${hz?.toInt()} Hz")
         file.delete()
         if (hz != null) prefs.edit().putFloat(voice, hz.toFloat()).apply()

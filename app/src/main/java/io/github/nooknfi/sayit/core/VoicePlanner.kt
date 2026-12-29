@@ -30,7 +30,7 @@ data class SayVoice(
 object VoicePlanner {
     const val MIN_PER_GENDER = 6
     const val MAX_CANDIDATES = 16
-    private const val SPLIT_HZ = 160.0
+    private const val SPLIT_HZ = 120.0
 
     private val femaleNames = listOf("Ava", "Grace", "Maya", "Emma", "Lily", "Zoe", "Nora", "Ruby", "Clara", "Ivy", "Hazel", "June", "Stella", "Rose", "Violet", "Pearl")
     private val maleNames = listOf("Leo", "Jack", "Owen", "Miles", "Henry", "Max", "Eli", "Theo", "Oscar", "Felix", "Hugo", "Dean", "Cole", "Reid", "Grant", "Wade")
@@ -58,9 +58,9 @@ object VoicePlanner {
         val bases: List<Pair<RawVoice, Float>> = if (real.isNotEmpty()) {
             real.map { it to 1f }
         } else {
-            val target = if (gender == Gender.FEMALE) 210.0 else 112.0
+            val target = if (gender == Gender.FEMALE) 170.0 else 100.0
             voices.map { v ->
-                val from = hz[v.name] ?: if (gender == Gender.FEMALE) 120.0 else 200.0
+                val from = hz[v.name] ?: if (gender == Gender.FEMALE) 105.0 else 165.0
                 v to (target / from).coerceIn(0.5, 1.8).toFloat()
             }
         }

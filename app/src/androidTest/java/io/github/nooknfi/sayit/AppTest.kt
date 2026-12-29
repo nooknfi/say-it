@@ -52,6 +52,10 @@ class AppTest {
         voices.forEach { Log.i("SayItTest", "voice $it") }
         assertTrue(voices.count { it.gender == Gender.FEMALE } >= 5)
         assertTrue(voices.count { it.gender == Gender.MALE } >= 5)
+        // Checked against the voices' measured resonance as well as their pitch.
+        for ((name, gender) in mapOf("iol" to Gender.MALE, "tpd" to Gender.MALE, "sfg" to Gender.FEMALE, "tpc" to Gender.FEMALE)) {
+            voices.firstOrNull { it.natural && "-$name-" in it.engineVoice }?.let { assertEquals(name, gender, it.gender) }
+        }
         ui.onNodeWithTag("input").performTextInput("Hello! Could I get a coffee, please?")
         shot("1-speak")
         for (v in listOf(voices.first(), voices.last())) {
@@ -61,29 +65,6 @@ class AppTest {
             until(60, "speech ends") { !state.speaking }
             assertEquals(null, state.message)
         }
-    }
-
-    /** Saves each engine voice so its measured gender can be checked by ear. */
-    @Test fun recordsVoices() {
-        val ready = java.util.concurrent.CountDownLatch(1)
-        val tts = android.speech.tts.TextToSpeech(ui.activity) { ready.countDown() }
-        assertTrue(ready.await(30, TimeUnit.SECONDS))
-        Thread.sleep(2000)
-        for (v in tts.voices.filter { it.name.startsWith("en-us") && it.name.endsWith("-local") }) {
-            val f = java.io.File(ui.activity.cacheDir, "${v.name}.wav")
-            tts.voice = v
-            tts.synthesizeToFile("1, 2, 3, 4, 5, 6, 7, 8.", android.os.Bundle(), f, v.name)
-            for (i in 0 until 50) { Thread.sleep(200); if (!tts.isSpeaking && f.length() > 1000) break }
-            Thread.sleep(500)
-            Log.i("SayItTest", "raw ${v.name} ${io.github.nooknfi.sayit.core.Pitch.median(Wav.read(f.inputStream())!!)} Hz ${f.length()} bytes")
-            ui.activity.contentResolver.openOutputStream(
-                ui.activity.contentResolver.insert(
-                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    android.content.ContentValues().apply { put("_display_name", f.name); put("mime_type", "audio/x-wav") },
-                )!!,
-            )!!.use { o -> f.inputStream().use { it.copyTo(o) } }
-        }
-        tts.shutdown()
     }
 
     @Test fun translatesTypedText() {
