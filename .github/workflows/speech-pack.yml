@@ -21,12 +21,18 @@ jobs:
           curl -fsSL --retry 3 $B/sherpa-onnx-whisper-base.tar.bz2 | tar xj
           cd sherpa-onnx-whisper-base
           curl -fsSLO --retry 3 $B/silero_vad.onnx
+          curl -fsSL --retry 3 -o speaker.onnx ${B%asr-models}speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
           sha256sum -c <<'SUMS'
           0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11  base-encoder.int8.onnx
           9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d  base-decoder.int8.onnx
           b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126  base-tokens.txt
           9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6  silero_vad.onnx
+          53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b  speaker.onnx
           SUMS
           gh release view speech-pack-v1 >/dev/null 2>&1 || gh release create speech-pack-v1 --prerelease \
             --title "Auto-detect speech pack" --notes "Used by the app. You don't need to download this yourself."
-          gh release upload speech-pack-v1 --clobber base-encoder.int8.onnx base-decoder.int8.onnx base-tokens.txt silero_vad.onnx
+          # Never replace a file that phones may be downloading right now.
+          have=$(gh release view speech-pack-v1 --json assets --jq '.assets[].name')
+          for f in base-encoder.int8.onnx base-decoder.int8.onnx base-tokens.txt silero_vad.onnx speaker.onnx; do
+            grep -qxF "$f" <<<"$have" || gh release upload speech-pack-v1 "$f"
+          done
