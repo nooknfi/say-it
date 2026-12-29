@@ -77,6 +77,7 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
     fun feed(window: FloatArray) {
         vad.acceptWaveform(window)
         phrase.addLast(window)
+        if (drain()) return
         if (vad.isSpeechDetected()) {
             sincePartial += window.size
             if (sincePartial >= RATE * 1.2 && queued.get() == 0) {
@@ -87,7 +88,6 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
             sincePartial = 0
             while (phrase.size > PRE_ROLL) phrase.removeFirst()
         }
-        drain()
     }
 
     fun flush() {
@@ -102,14 +102,17 @@ class AutoDetector(pack: SpeechPack, private val out: HeardListener) {
         sincePartial = 0
     }
 
-    private fun drain() {
-        while (!vad.empty()) {
-            val samples = vad.front().samples
-            vad.pop()
-            phrase.clear()
-            sincePartial = 0
-            decode(samples, final = true)
-        }
+    /**
+     * The voice detector only says when a phrase has ended. Its own cut trims quiet word endings,
+     * which loses words and confuses language detection, so transcribe our copy with its pauses intact.
+     */
+    private fun drain(): Boolean {
+        if (vad.empty()) return false
+        while (!vad.empty()) vad.pop()
+        decode(join(), final = true)
+        phrase.clear()
+        sincePartial = 0
+        return true
     }
 
     private fun join(): FloatArray {

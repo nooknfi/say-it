@@ -23,6 +23,8 @@ jobs:
 
   phone-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -48,6 +50,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: phone-test, path: phone-test }
+      - name: Keep the latest results on a branch
+        if: always() && github.event_name == 'push'
+        run: |
+          rm -f phone-test/logcat.txt
+          cd phone-test && git init -q -b test-results && git add -A
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Test results for $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" test-results
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

@@ -63,6 +63,29 @@ class AppTest {
         }
     }
 
+    /** Saves each engine voice so its measured gender can be checked by ear. */
+    @Test fun recordsVoices() {
+        val ready = java.util.concurrent.CountDownLatch(1)
+        val tts = android.speech.tts.TextToSpeech(ui.activity) { ready.countDown() }
+        assertTrue(ready.await(30, TimeUnit.SECONDS))
+        Thread.sleep(2000)
+        for (v in tts.voices.filter { it.name.startsWith("en-us") && it.name.endsWith("-local") }) {
+            val f = java.io.File(ui.activity.cacheDir, "${v.name}.wav")
+            tts.voice = v
+            tts.synthesizeToFile("1, 2, 3, 4, 5, 6, 7, 8.", android.os.Bundle(), f, v.name)
+            for (i in 0 until 50) { Thread.sleep(200); if (!tts.isSpeaking && f.length() > 1000) break }
+            Thread.sleep(500)
+            Log.i("SayItTest", "raw ${v.name} ${io.github.nooknfi.sayit.core.Pitch.median(Wav.read(f.inputStream())!!)} Hz ${f.length()} bytes")
+            ui.activity.contentResolver.openOutputStream(
+                ui.activity.contentResolver.insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    android.content.ContentValues().apply { put("_display_name", f.name); put("mime_type", "audio/x-wav") },
+                )!!,
+            )!!.use { o -> f.inputStream().use { it.copyTo(o) } }
+        }
+        tts.shutdown()
+    }
+
     @Test fun translatesTypedText() {
         ui.runOnUiThread { ui.activity.vm.setSpeakLang(Languages.get("es")); ui.activity.vm.setText("Where is the train station?") }
         ui.onNodeWithTag("say").performClick()

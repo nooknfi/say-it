@@ -2,6 +2,7 @@ package io.github.nooknfi.sayit.engine
 
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import io.github.nooknfi.sayit.core.Lang
@@ -96,6 +97,7 @@ class Speaker(private val context: Context) {
             measuring.run { id -> measuring.engine.synthesizeToFile("1, 2, 3, 4, 5, 6, 7, 8.", Bundle(), file, id) }
         } ?: false
         val hz = if (ok) runCatching { Wav.read(file.inputStream())?.let(Pitch::median) }.getOrNull() else null
+        Log.d("SayIt", "voice $voice measured ${hz?.toInt()} Hz")
         file.delete()
         if (hz != null) prefs.edit().putFloat(voice, hz.toFloat()).apply()
         return hz
