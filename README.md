@@ -23,7 +23,7 @@ Open the file on your phone. Android will ask you to allow installs from your br
 
 ## Building
 
-Open the folder in Android Studio, or run `./gradlew assembleDebug` with JDK 17. Every push to `main` is built and tested on an emulator by GitHub Actions. To publish a version, raise `versionCode` and `versionName` in `app/build.gradle.kts` and push a tag such as `v1.0.1`.
+Open the folder in Android Studio, or run `./gradlew assembleDebug` with JDK 17. Every push to `main` is built and tested on an emulator by GitHub Actions. To publish a version, raise `versionCode` and `versionName` in `app/build.gradle.kts` and push to `main`. Once the tests pass, GitHub publishes the release.
 
 ### Updates
 

@@ -2,7 +2,6 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
     paths-ignore: ["**.md"]
   pull_request:
   workflow_dispatch:
@@ -58,18 +57,22 @@ jobs:
           git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Test results for $GITHUB_SHA"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" test-results
 
+  # Publishes a release when main has a versionName that hasn't been released yet.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [build, phone-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: say-it-apk }
       - env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" say-it.apk --latest --title "Say it ${GITHUB_REF_NAME#v}" \
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          if gh release view "v$version" >/dev/null 2>&1; then echo "v$version is already published"; exit 0; fi
+          gh release create "v$version" say-it.apk --target "$GITHUB_SHA" --latest --title "Say it $version" \
             --notes "Download **say-it.apk** on your Android phone and open it to install. Needs Android 8 or newer."
